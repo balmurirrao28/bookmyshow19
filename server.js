@@ -15,6 +15,7 @@ const cfg = {
   movie: process.env.MOVIE_NAME || "Avengers: Doomsday",
   date: process.env.SHOW_DATE || "2026-12-19",
   city: process.env.SHOW_CITY || "Hyderabad",
+  theatres: (process.env.THEATRES || "Prasads,ALLU Cinemas").split(",").map(x => norm(x)).filter(Boolean),
   email: process.env.ALERT_EMAIL || "balmurirrao28@gmail.com",
   interval: Math.max(2, Number(process.env.CHECK_INTERVAL_MINUTES || 5)),
   sourceUrl: process.env.SHOWTIME_API_URL || "",
@@ -69,7 +70,7 @@ function validateFeed(payload) {
     throw new Error("Feed city does not match the configured city.");
   }
 
-  const shows = payload.shows.map(show => {
+  const shows = payload.shows.filter(show => show && show.theatre && cfg.theatres.some(name => norm(show.theatre).includes(name) || name.includes(norm(show.theatre)))).map(show => {
     if (!show || !show.theatre || !Array.isArray(show.times) || !show.times.length) return null;
     const bookingUrl = isBookMyShowUrl(show.bookingUrl) ? show.bookingUrl : cfg.bookingUrl;
     return {
@@ -163,6 +164,7 @@ app.get("/api/status", (req, res) => res.json({
     movie: cfg.movie,
     date: cfg.date,
     city: cfg.city,
+    theatres: cfg.theatres,
     email: cfg.email,
     smtpConfigured: smtpReady(),
     sourceConfigured: Boolean(cfg.sourceUrl),
