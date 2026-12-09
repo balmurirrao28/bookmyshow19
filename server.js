@@ -15,7 +15,7 @@ const cfg = {
   movie: process.env.MOVIE_NAME || "Avengers: Doomsday",
   date: process.env.SHOW_DATE || "2026-12-19",
   city: process.env.SHOW_CITY || "Hyderabad",
-  theatres: (process.env.THEATRES || "Prasads,ALLU Cinemas").split(",").map(x => norm(x)).filter(Boolean),
+  theatres: (process.env.THEATRES || "Prasads,ALLU Cinemas").split(",").map(x => x.toLowerCase().replace(/\\s+/g, " ").trim()).filter(Boolean),
   email: process.env.ALERT_EMAIL || "balmurirrao28@gmail.com",
   interval: Math.max(2, Number(process.env.CHECK_INTERVAL_MINUTES || 5)),
   sourceUrl: process.env.SHOWTIME_API_URL || "",
