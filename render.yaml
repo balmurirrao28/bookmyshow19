@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: hyd-movie-alert
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: MOVIE_NAME
+        value: "Avengers: Doomsday"
+      - key: SHOW_DATE
+        value: "2026-12-19"
+      - key: ALERT_EMAIL
+        value: "balmurirrao28@gmail.com"
+      - key: CHECK_INTERVAL_MINUTES
+        value: "5"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
