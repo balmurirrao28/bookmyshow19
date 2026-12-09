@@ -2,17 +2,17 @@ require("dotenv").config();
 const express=require("express"),cron=require("node-cron"),nodemailer=require("nodemailer"),cheerio=require("cheerio"),fs=require("fs"),path=require("path");
 const app=express(),PORT=process.env.PORT||10000,stateFile=path.join(__dirname,"alert-state.json");
 app.use(express.json());app.use(express.static(path.join(__dirname,"public")));
-const cfg={movie:process.env.MOVIE_NAME||"Avengers: Doomsday",date:process.env.SHOW_DATE||"2026-12-19",email:process.env.ALERT_EMAIL||"balmurirrao28@gmail.com",interval:Math.max(2,Number(process.env.CHECK_INTERVAL_MINUTES||5)),urls:(process.env.BMS_URLS||"https://in.bookmyshow.com/explore/movies-hyderabad").split(",").map(x=>x.trim()).filter(Boolean)};
+const cfg={movie:process.env.MOVIE_NAME||"Avengers: Doomsday",date:process.env.SHOW_DATE||"2026-12-19",email:process.env.ALERT_EMAIL||"balmurirrao28@gmail.com",interval:Math.max(2,Number(process.env.CHECK_INTERVAL_MINUTES||5)),urls:(process.env.BMS_URLS||"https://in.bookmyshow.com/movies/hyderabad/avengers-doomsday/buytickets/ET00526323/20261219").split(",").map(x=>x.trim()).filter(Boolean)};
 let sent={};try{sent=JSON.parse(fs.readFileSync(stateFile,"utf8"))}catch{}
 let latest={status:"Waiting for initial scan",checkedAt:null,matches:[],errors:[]};
 const norm=s=>String(s||"").toLowerCase().replace(/\s+/g," ").trim();
 const smtpReady=()=>Boolean(process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS&&process.env.SMTP_FROM);
 const mailer=()=>nodemailer.createTransport({host:process.env.SMTP_HOST,port:Number(process.env.SMTP_PORT||587),secure:String(process.env.SMTP_SECURE||"false")==="true",auth:{user:process.env.SMTP_USER,pass:process.env.SMTP_PASS}});
 async function scan(){
- const matches=[],errors=[];
+ const matches=[],errors=[];let blocked=false;
  for(const url of cfg.urls){try{
   const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0 HYDMovieAlert/1.0","Accept":"text/html"},signal:AbortSignal.timeout(20000)});
-  if(!r.ok)throw new Error("HTTP "+r.status);
+  if(r.status===403){blocked=true;errors.push(url+": BookMyShow returned HTTP 403 (automated access denied).");continue;}if(!r.ok)throw new Error("HTTP "+r.status);
   const $=cheerio.load(await r.text()),body=$("body").text().replace(/\s+/g," ");
   if(!norm(body).includes("avengers: doomsday")&&!norm(body).includes("avengers doomsday"))continue;
   for(const name of ["AMB Cinemas","Prasads Multiplex","ALLU Cinemas","AAA Cinemas","Asian Cinemas","PVR","INOX","Cinepolis","Miraj Cinemas","Aparna Cinemas","Sree Ramulu","Sai Ranga","Movie Max"]){
@@ -26,7 +26,7 @@ async function scan(){
   await mailer().sendMail({from:process.env.SMTP_FROM,to:cfg.email,subject:"HYD Movie Alert: "+cfg.movie+" at "+m.theater,text:"Matching show listing detected.\nMovie: "+cfg.movie+"\nDate: "+cfg.date+"\nTheatre: "+m.theater+"\nShowtimes: "+m.times.join(", ")+"\nVerify live seats and book: "+m.url+"\nA listing does not guarantee seat availability."});
   sent[key]=new Date().toISOString();fs.writeFileSync(stateFile,JSON.stringify(sent,null,2));emailsSent++;
  }catch(e){errors.push("Email: "+e.message)}}
- latest={status:unique.length?"Show listings detected":errors.length?"Check incomplete":"No matching show listings detected",checkedAt:new Date().toISOString(),matches:unique,errors,emailsSent,note:"A listing is not proof seats are bookable. Verify the live seat map on BookMyShow."};console.log(latest.status,unique.length,errors.length);return latest;
+ latest={status:unique.length?"Show listings detected":blocked?"BookMyShow access blocked (HTTP 403)":errors.length?"Check incomplete":"No matching show listings detected",checkedAt:new Date().toISOString(),matches:unique,errors,emailsSent,note:blocked?"The direct movie/date page is configured, but BookMyShow denied the server request. No showtimes are being displayed as verified.":"A listing is not proof seats are bookable. Verify the live seat map on BookMyShow."};console.log(latest.status,unique.length,errors.length);return latest;
 }
 app.get("/api/status",(q,s)=>s.json({config:{...cfg,smtpConfigured:smtpReady()},latest}));
 app.post("/api/check-now",async(q,s)=>{try{s.json(await scan())}catch(e){s.status(500).json({error:e.message})}});
