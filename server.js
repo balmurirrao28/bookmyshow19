@@ -149,7 +149,7 @@ async function scan() {
       } catch (error) { console.error("Email delivery failed:", error.message); }
       }
       if (pushConfigured() && db && !sent["push:" + key]) {
-        try { pushSent += await sendPushToAll("Avengers: Doomsday — " + show.theatre, "Showtimes: " + show.times.join(", ") + " · 19 Dec 2026", show.bookingUrl); sent["push:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); } catch (error) { console.error("Web push delivery failed:", error.message); }
+        try { const delivered = await sendPushToAll("Avengers: Doomsday — " + show.theatre, "Showtimes: " + show.times.join(", ") + " · 19 Dec 2026", show.bookingUrl); pushSent += delivered; if (delivered > 0) { sent["push:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); } } catch (error) { console.error("Web push delivery failed:", error.message); }
       }
       if (telegramReady() && !sent["telegram:" + key]) {
         try { await sendTelegram(message); sent["telegram:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); telegramSent++; }
