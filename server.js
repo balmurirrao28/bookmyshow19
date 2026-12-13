@@ -23,7 +23,7 @@ const cfg = {
   movie: process.env.MOVIE_NAME || "Avengers: Doomsday",
   date: process.env.SHOW_DATE || "2026-12-19",
   city: process.env.SHOW_CITY || "Hyderabad",
-  theatres: (process.env.THEATRES || "Prasads,ALLU Cinemas").split(",").map(x => x.toLowerCase().replace(/\\s+/g, " ").trim()).filter(Boolean),
+  theatres: (process.env.THEATRES || "Prasads,ALLU Cinemas").split(",").map(x => x.toLowerCase().replace(/\s+/g, " ").trim()).filter(Boolean),
   email: process.env.ALERT_EMAIL || "balmurirrao28@gmail.com",
   interval: Math.max(2, Number(process.env.CHECK_INTERVAL_MINUTES || 5)),
   sourceUrl: process.env.SHOWTIME_API_URL || "",
@@ -124,7 +124,8 @@ async function scan() {
     const feed = validateFeed(payload);
     const matches = feed.shows.map(show => ({ ...show, url: show.bookingUrl }));
     let emailsSent = 0;
-    let telegramSent = 0;\n    let pushSent = 0;
+    let telegramSent = 0;
+    let pushSent = 0;
 
     for (const show of matches) {
       const key = [cfg.date, show.theatre, show.times.join(","), show.format].join("|");
@@ -147,7 +148,10 @@ async function scan() {
         emailsSent++;
       } catch (error) { console.error("Email delivery failed:", error.message); }
       }
-      if (pushConfigured() && db && !sent["push:" + key]) {\n        try { pushSent += await sendPushToAll("Avengers: Doomsday — " + show.theatre, "Showtimes: " + show.times.join(", ") + " · 19 Dec 2026", show.bookingUrl); sent["push:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); } catch (error) { console.error("Web push delivery failed:", error.message); }\n      }\n      if (telegramReady() && !sent["telegram:" + key]) {
+      if (pushConfigured() && db && !sent["push:" + key]) {
+        try { pushSent += await sendPushToAll("Avengers: Doomsday — " + show.theatre, "Showtimes: " + show.times.join(", ") + " · 19 Dec 2026", show.bookingUrl); sent["push:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); } catch (error) { console.error("Web push delivery failed:", error.message); }
+      }
+      if (telegramReady() && !sent["telegram:" + key]) {
         try { await sendTelegram(message); sent["telegram:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); telegramSent++; }
         catch (error) { console.error("Telegram delivery failed:", error.message); }
       }
@@ -187,7 +191,9 @@ app.get("/api/status", (req, res) => res.json({
     theatres: cfg.theatres,
     email: cfg.email,
     smtpConfigured: smtpReady(),
-    telegramConfigured: telegramReady(),\n    pushConfigured: pushConfigured() && Boolean(db),\n    pushStorageConfigured: Boolean(db),
+    telegramConfigured: telegramReady(),
+    pushConfigured: pushConfigured() && Boolean(db),
+    pushStorageConfigured: Boolean(db),
     sourceConfigured: Boolean(cfg.sourceUrl),
     sourceName: cfg.sourceName,
     maxAgeMinutes: cfg.maxAgeMinutes,
