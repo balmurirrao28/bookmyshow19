@@ -2,12 +2,20 @@ require("dotenv").config();
 const express = require("express");
 const cron = require("node-cron");
 const nodemailer = require("nodemailer");
+const webpush = require("web-push");
+const { Pool } = require("pg");
 const fs = require("fs");
 const path = require("path");
 
 const app = express();
 const PORT = process.env.PORT || 10000;
 const stateFile = path.join(__dirname, "alert-state.json");
+const db = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }) : null;
+let pushTableReady = false;
+async function ensurePushTable() { if (!db) throw new Error("Push storage is not connected. Set DATABASE_URL in Render."); if (!pushTableReady) { await db.query("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, subscription JSONB NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())"); pushTableReady = true; } }
+const pushConfigured = () => Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT);
+if (pushConfigured()) webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+async function sendPushToAll(title, body, url) { if (!db || !pushConfigured()) return 0; await ensurePushTable(); const { rows } = await db.query("SELECT endpoint, subscription FROM push_subscriptions"); let count = 0; for (const row of rows) { try { await webpush.sendNotification(row.subscription, JSON.stringify({ title, body, url }), { TTL: 3600 }); count++; } catch (error) { if (error.statusCode === 404 || error.statusCode === 410) await db.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [row.endpoint]); else console.error("Web push failed:", error.message); } } return count; }
 app.use(express.json({ limit: "32kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -116,7 +124,7 @@ async function scan() {
     const feed = validateFeed(payload);
     const matches = feed.shows.map(show => ({ ...show, url: show.bookingUrl }));
     let emailsSent = 0;
-    let telegramSent = 0;
+    let telegramSent = 0;\n    let pushSent = 0;
 
     for (const show of matches) {
       const key = [cfg.date, show.theatre, show.times.join(","), show.format].join("|");
@@ -139,7 +147,7 @@ async function scan() {
         emailsSent++;
       } catch (error) { console.error("Email delivery failed:", error.message); }
       }
-      if (telegramReady() && !sent["telegram:" + key]) {
+      if (pushConfigured() && db && !sent["push:" + key]) {\n        try { pushSent += await sendPushToAll("Avengers: Doomsday — " + show.theatre, "Showtimes: " + show.times.join(", ") + " · 19 Dec 2026", show.bookingUrl); sent["push:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); } catch (error) { console.error("Web push delivery failed:", error.message); }\n      }\n      if (telegramReady() && !sent["telegram:" + key]) {
         try { await sendTelegram(message); sent["telegram:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); telegramSent++; }
         catch (error) { console.error("Telegram delivery failed:", error.message); }
       }
@@ -179,7 +187,7 @@ app.get("/api/status", (req, res) => res.json({
     theatres: cfg.theatres,
     email: cfg.email,
     smtpConfigured: smtpReady(),
-    telegramConfigured: telegramReady(),
+    telegramConfigured: telegramReady(),\n    pushConfigured: pushConfigured() && Boolean(db),\n    pushStorageConfigured: Boolean(db),
     sourceConfigured: Boolean(cfg.sourceUrl),
     sourceName: cfg.sourceName,
     maxAgeMinutes: cfg.maxAgeMinutes,
@@ -203,6 +211,9 @@ app.post("/api/test-email", async (req, res) => {
     res.json({ message: "Test email sent to " + cfg.email });
   } catch (error) { res.status(500).json({ error: error.message }); }
 });
+app.get("/api/push/public-key", (req, res) => { if (!pushConfigured()) return res.status(503).json({ error: "Push notifications are not configured." }); res.json({ publicKey: process.env.VAPID_PUBLIC_KEY }); });
+app.post("/api/push/subscribe", async (req, res) => { try { await ensurePushTable(); const sub = req.body; if (!sub || typeof sub.endpoint !== "string" || !sub.keys?.p256dh || !sub.keys?.auth) return res.status(400).json({ error: "Invalid push subscription." }); await db.query("INSERT INTO push_subscriptions(endpoint, subscription) VALUES($1, $2) ON CONFLICT(endpoint) DO UPDATE SET subscription = EXCLUDED.subscription", [sub.endpoint, JSON.stringify(sub)]); res.json({ message: "This phone is subscribed to movie alerts." }); } catch (error) { res.status(503).json({ error: error.message }); } });
+app.post("/api/push/test", async (req, res) => { try { const count = await sendPushToAll("HYD Movie Alert", "Test notification received on your Android phone.", "/"); res.json({ message: "Test push sent to " + count + " subscribed device(s)." }); } catch (error) { res.status(503).json({ error: error.message }); } });
 app.post("/api/test-telegram", async (req, res) => {
   if (!telegramReady()) return res.status(400).json({ error: "Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render." });
   try { await sendTelegram("✅ HYD Movie Alert: Telegram notifications are connected for " + cfg.movie + " (" + cfg.date + ")."); res.json({ message: "Test Telegram notification sent." }); }
