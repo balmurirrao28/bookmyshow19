@@ -38,6 +38,12 @@ let latest = {
 
 const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
 const smtpReady = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.SMTP_FROM);
+const telegramReady = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
+async function sendTelegram(message) {
+  const response = await fetch("https://api.telegram.org/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendMessage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: message, disable_web_page_preview: true }), signal: AbortSignal.timeout(10000) });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.description || "Telegram delivery failed");
+}
 const mailer = () => nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: Number(process.env.SMTP_PORT || 587),
@@ -110,10 +116,12 @@ async function scan() {
     const feed = validateFeed(payload);
     const matches = feed.shows.map(show => ({ ...show, url: show.bookingUrl }));
     let emailsSent = 0;
+    let telegramSent = 0;
 
     for (const show of matches) {
       const key = [cfg.date, show.theatre, show.times.join(","), show.format].join("|");
-      if (sent[key] || !smtpReady()) continue;
+      const message = "🎬 HYD MOVIE ALERT\n" + cfg.movie + "\nDate: " + cfg.date + "\nTheatre: " + show.theatre + "\nShowtimes: " + show.times.join(", ") + "\nFormat: " + (show.format || "Not specified") + "\nBookMyShow: " + show.bookingUrl + "\nProvider updated: " + feed.updatedAt + "\nPlease verify seats on BookMyShow.";
+      if (smtpReady() && !sent["email:" + key]) {
       try {
         await mailer().sendMail({
           from: process.env.SMTP_FROM,
@@ -126,11 +134,14 @@ async function scan() {
             "\nProvider data updated: " + feed.updatedAt +
             "\nA listing does not guarantee seats are still available. Verify the live seat map before booking."
         });
-        sent[key] = new Date().toISOString();
+        sent["email:" + key] = new Date().toISOString();
         fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2));
         emailsSent++;
-      } catch (error) {
-        console.error("Email delivery failed:", error.message);
+      } catch (error) { console.error("Email delivery failed:", error.message); }
+      }
+      if (telegramReady() && !sent["telegram:" + key]) {
+        try { await sendTelegram(message); sent["telegram:" + key] = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(sent, null, 2)); telegramSent++; }
+        catch (error) { console.error("Telegram delivery failed:", error.message); }
       }
     }
 
@@ -142,6 +153,7 @@ async function scan() {
       matches,
       errors: [],
       emailsSent,
+      telegramSent,
       note: "Source data is fresh, but show listings do not guarantee seats are currently bookable. Verify on BookMyShow."
     };
   } catch (error) {
@@ -167,6 +179,7 @@ app.get("/api/status", (req, res) => res.json({
     theatres: cfg.theatres,
     email: cfg.email,
     smtpConfigured: smtpReady(),
+    telegramConfigured: telegramReady(),
     sourceConfigured: Boolean(cfg.sourceUrl),
     sourceName: cfg.sourceName,
     maxAgeMinutes: cfg.maxAgeMinutes,
@@ -189,6 +202,11 @@ app.post("/api/test-email", async (req, res) => {
     });
     res.json({ message: "Test email sent to " + cfg.email });
   } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.post("/api/test-telegram", async (req, res) => {
+  if (!telegramReady()) return res.status(400).json({ error: "Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render." });
+  try { await sendTelegram("✅ HYD Movie Alert: Telegram notifications are connected for " + cfg.movie + " (" + cfg.date + ")."); res.json({ message: "Test Telegram notification sent." }); }
+  catch (error) { res.status(500).json({ error: error.message }); }
 });
 app.get("/health", (req, res) => res.json({ ok: true }));
 app.listen(PORT, () => {
